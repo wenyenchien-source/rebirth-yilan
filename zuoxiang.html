@@ -96,7 +96,7 @@
     <button type="button" class="park" disabled>福園<small>建置中</small></button>
     <button type="button" class="park" data-park="壽園" aria-pressed="false">壽園</button>
     <button type="button" class="park active" data-park="梅園" aria-pressed="true">梅園</button>
-    <button type="button" class="park" disabled>蘭園<small>建置中</small></button>
+    <button type="button" class="park" data-park="蘭園" aria-pressed="false">蘭園</button>
   </div>
 
   <p id="lead" class="lead">輸入冬山梅園的塔位或牌位號碼，即可查出坐向。</p>
@@ -245,8 +245,9 @@ for (const type of Object.keys(TABLES)) {
 }
 
 let mode = "塔位";
-// 園區：網址帶 ?park=壽園 時為壽園（福恩塔），其餘為梅園（預設）
-let PARK = new URLSearchParams(location.search).get("park") === "壽園" ? "壽園" : "梅園";
+// 園區：網址帶 ?park=壽園 或 ?park=蘭園 時開該園區，其餘為梅園（預設）
+const PARK_Q = new URLSearchParams(location.search).get("park");
+let PARK = (PARK_Q === "壽園" || PARK_Q === "蘭園") ? PARK_Q : "梅園";
 let tower = "福恩塔";
 
 function normalize(s) {
@@ -283,7 +284,7 @@ function show(id, text) {
 }
 
 function setMode(type) {
-  if (PARK === "壽園") return fuSetMode(type);
+  if (PARK !== "梅園") return fuSetMode(type);
   mode = type;
   for (const b of document.querySelectorAll(".seg-btn")) {
     b.setAttribute("aria-pressed", b.dataset.type === type ? "true" : "false");
@@ -351,7 +352,7 @@ for (const b of document.querySelectorAll(".seg-btn")) {
 
 $("f").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (PARK === "壽園") return fuSubmit();
+  if (PARK !== "梅園") return fuSubmit();
   const code = normalize($("code").value);
 
   show("err", "");
@@ -681,7 +682,109 @@ function baoBuildAll(all) {
   }
 }
 
+// ===== 五結蘭園：負責人 2026-12-07 提供，只看到「排」，後面的層、號不用 =====
+// 塔位：樓層＋英文字＋兩位排號（例如 1A05＝1樓A05排）
+const LAN_TOWER_LIST = [
+  ["1A", "坐南", ["05", "07", "09", "11"]],
+  ["1A", "坐北", ["06", "08", "10"]],
+  ["1B", "坐西", ["12", "10", "08", "03", "01"]],
+  ["1B", "坐東", ["11", "09", "07", "02"]],
+  ["3B", "坐東", ["09"]],
+  ["3B", "坐西", ["10"]],
+  ["3C", "坐北", ["01", "03", "10"]],
+  ["3C", "坐南", ["02", "09", "11"]]
+];
+// 牌位：1C01＝1樓C01排
+const LAN_SHRINE_LIST = [
+  ["1C", "坐東", ["01"]],
+  ["1C", "坐西", ["02"]]
+];
+const LAN_3F_NOTE = "3樓塔位目前僅少量供大骨灰甕存放。";
+
+function lanIndex(list) {
+  const map = new Map();
+  const items = { "坐東": [], "坐西": [], "坐南": [], "坐北": [] };
+  for (const [head, dir, rows] of list) {
+    for (const r of rows) {
+      map.set(head + r, dir);
+      items[dir].push(head + r);
+    }
+  }
+  return { map, items };
+}
+const LAN_TOWER = lanIndex(LAN_TOWER_LIST);
+const LAN_SHRINE = lanIndex(LAN_SHRINE_LIST);
+
+function lanLookup(code, idx, kind, example) {
+  const c = code.replace(/[樓區排層號]/g, "");
+  const m = c.match(/^(\d)([A-Z])(\d{2})/);
+  if (!m) return { error: "格式應為樓層、英文字加兩位排號，例如 " + example + "。" };
+  const key = m[1] + m[2] + m[3];
+  const dir = idx.map.get(key);
+  if (!dir) return { error: "查無此排（" + key + "），請確認樓層、英文字與排號。" };
+  let basis = "蘭園" + kind + "・" + m[1] + "樓 " + m[2] + m[3] + " 排";
+  if (kind === "塔位" && m[1] === "3") basis += "（" + LAN_3F_NOTE.replace(/。$/, "") + "）";
+  return { dir, basis };
+}
+
+const LAN_TOWER_CFG = {
+  label: "塔位號碼", placeholder: "例如 1A05",
+  hint: "格式：樓層、英文字加兩位排號，例如 1A05（1樓A05排）；後面的層、號可以不填，英文不分大小寫。",
+  lookup(code) { return lanLookup(code, LAN_TOWER, "塔位", "1A05"); }
+};
+const LAN_SHRINE_CFG = {
+  label: "牌位號碼", placeholder: "例如 1C01",
+  hint: "格式：1C 加兩位排號，例如 1C01（1樓C01排）；後面的層、號可以不填，英文不分大小寫。",
+  lookup(code) { return lanLookup(code, LAN_SHRINE, "牌位", "1C01"); }
+};
+
+function lanBuildAll(all) {
+  const isTower = mode === "塔位";
+  const idx = isTower ? LAN_TOWER : LAN_SHRINE;
+  const h = document.createElement("h2");
+  h.textContent = "蘭園・" + mode + "區";
+  all.appendChild(h);
+  if (isTower) {
+    const p = document.createElement("p");
+    p.textContent = LAN_3F_NOTE;
+    all.appendChild(p);
+  }
+  for (const d of DIRS) {
+    const items = idx.items[d];
+    const g = document.createElement("div");
+    g.className = "group";
+    const h3 = document.createElement("h3");
+    h3.textContent = items.length ? d + "（" + items.length + " 排）" : d + "（無）";
+    g.appendChild(h3);
+    if (items.length) {
+      const chips = document.createElement("div");
+      chips.className = "chips";
+      for (const t of items) {
+        const sp = document.createElement("span");
+        sp.textContent = t;
+        chips.appendChild(sp);
+      }
+      g.appendChild(chips);
+    }
+    all.appendChild(g);
+  }
+}
+
+function initLanPark() {
+  document.title = "蘭園塔位方位查詢｜重生禮儀";
+  $("mark").textContent = "蘭";
+  $("pageTitle").textContent = "蘭園塔位方位查詢";
+  $("lead").textContent = "輸入五結蘭園的塔位或牌位號碼，即可查出坐向。";
+  $("note").textContent = "蘭園的塔位、牌位只要輸入到「排」即可查詢，例如塔位 1A05、牌位 1C01，後面的層與號可以不填。" + LAN_3F_NOTE;
+  $("towerSeg").hidden = true;
+  $("code").value = "";
+  mode = "塔位";
+  tower = "蘭園";
+  fuSync();
+}
+
 function fuCfg() {
+  if (tower === "蘭園") return mode === "塔位" ? LAN_TOWER_CFG : LAN_SHRINE_CFG;
   if (tower === "寶塔") return mode === "塔位" ? BAO_TOWER_CFG : BAO_SHRINE_CFG;
   return mode === "塔位" ? FU_TOWER : FU_SHRINE_CFG;
 }
@@ -692,7 +795,7 @@ function fuSetMode(type) {
 }
 
 function fuSync() {
-  const built = tower === "福恩塔" || tower === "寶塔";
+  const built = tower === "福恩塔" || tower === "寶塔" || tower === "蘭園";
   for (const b of document.querySelectorAll(".seg-btn")) {
     b.setAttribute("aria-pressed", b.dataset.type === mode ? "true" : "false");
   }
@@ -720,7 +823,7 @@ function fuSubmit() {
   show("err", "");
   show("len", "");
   $("out").hidden = true;
-  if (tower !== "福恩塔" && tower !== "寶塔") return;
+  if (tower !== "福恩塔" && tower !== "寶塔" && tower !== "蘭園") return;
   const code = normalize($("code").value);
   if (!code) {
     show("err", "請輸入" + mode + "號碼。");
@@ -739,6 +842,7 @@ function fuSubmit() {
 function fuBuildAll() {
   const all = $("all");
   all.replaceChildren();
+  if (tower === "蘭園") return lanBuildAll(all);
   if (tower === "寶塔") return baoBuildAll(all);
   if (tower !== "福恩塔") return;
   const isTower = mode === "塔位";
@@ -817,7 +921,7 @@ function setPark(p) {
   const q = new URLSearchParams(location.search);
   q.set("park", p);
   history.replaceState(null, "", "?" + q.toString());
-  if (p === "壽園") initFuPark(); else initMeiyuanPark();
+  if (p === "壽園") initFuPark(); else if (p === "蘭園") initLanPark(); else initMeiyuanPark();
 }
 
 const DEFAULTS = {
